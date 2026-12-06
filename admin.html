@@ -154,13 +154,19 @@
 <h3>④ 登録済み問題の編集・削除</h3>
 
 <p>
-  選択した検定の登録済み問題を確認し、
-  編集・削除できます。
+  編集・削除するグループを選択してください。
 </p>
 
-<button id="loadQuestionsButton">
-  登録済み問題を表示
-</button>
+<select id="manageGroupSelect"
+        style="padding:10px; margin-bottom:15px;">
+  <option value="">グループを選択してください</option>
+</select>
+
+<p>
+  <button id="loadQuestionsButton">
+    登録済み問題を表示
+  </button>
+</p>
 
 <div id="questionManageArea"
      style="margin-top:20px; text-align:left;">
@@ -209,7 +215,9 @@ import {
   doc,
   writeBatch,
   updateDoc,
-   deleteDoc
+   deleteDoc,
+  query,
+  where
 } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
 
 import {
@@ -275,19 +283,44 @@ onAuthStateChanged(auth, (user) => {
 async function loadGroups() {
   const groupList = document.getElementById("groupList");
 
+  const selectedExamId =
+    document.getElementById("examType").value;
+
   try {
-    const snapshot = await getDocs(collection(db, "groups"));
+    const snapshot = await getDocs(
+      query(
+        collection(db, "groups"),
+        where("examId", "==", selectedExamId)
+      )
+    );
 
     groupList.innerHTML = "";
 
-    if (snapshot.empty) {
+// 編集用のグループ選択欄を更新
+const manageGroupSelect =
+  document.getElementById("manageGroupSelect");
+
+manageGroupSelect.innerHTML =
+  '<option value="">グループを選択してください</option>';
+
+// 以前表示していた問題一覧をクリア
+document.getElementById("questionManageArea").replaceChildren();
+
+// 対象科目のグループを選択欄に追加
+snapshot.forEach(groupDoc => {
+  const group = groupDoc.data();
+
+  const option = document.createElement("option");
+  option.value = groupDoc.id;
+  option.textContent = group.name || groupDoc.id;
+
+  manageGroupSelect.appendChild(option);
+});
+
+if (snapshot.empty) {
       groupList.textContent = "登録されているグループはありません。";
       return;
     }
-
-    
-const selectedExamId =
-  document.getElementById("examType").value;
 
 snapshot.forEach((doc) => {
   const group = doc.data();
@@ -553,9 +586,26 @@ async function saveGroups(questions) {
     }
   });
 
-  // 既存のグループ設定を取得
-  const snapshot = await getDocs(collection(db, "groups"));
-  const existingIds = new Set(snapshot.docs.map(d => d.id));
+  // CSVに含まれる科目IDを抽出
+const targetExamIds = [...new Set(
+  questions.map(q => q.examId)
+)];
+
+// 対象科目の既存グループだけを取得
+const existingIds = new Set();
+
+for (const examId of targetExamIds) {
+  const snapshot = await getDocs(
+    query(
+      collection(db, "groups"),
+      where("examId", "==", examId)
+    )
+  );
+
+  snapshot.forEach(groupDoc => {
+    existingIds.add(groupDoc.id);
+  });
+}
 
   // 新しいグループだけを登録
   const newGroups = [...groups.entries()]
@@ -962,13 +1012,16 @@ async function loadIssuedCodes() {
   list.textContent = "受験番号を読み込んでいます...";
 
   try {
+    // 有効な受験番号だけを取得
     const snapshot = await getDocs(
-      collection(db, "examCodes")
+      query(
+        collection(db, "examCodes"),
+        where("enabled", "==", true)
+      )
     );
 
     const codes = snapshot.docs
-      .map(d => ({ code: d.id, ...d.data() }))
-      .filter(item => item.enabled === true);
+      .map(d => ({ code: d.id, ...d.data() }));
 
     // 3つの学習コースの科目順に並べる
 const examOrder = [
@@ -1043,24 +1096,48 @@ codes.forEach(item => {
 async function loadManageQuestions() {
   const area = document.getElementById("questionManageArea");
   const examId = document.getElementById("examType").value;
+  const groupId = document.getElementById("manageGroupSelect").value;
 
   if (!auth.currentUser) {
     alert("先生用アカウントでログインしてください。");
     return;
   }
 
+  // グループが選択されているか確認
+  if (!groupId) {
+    area.replaceChildren();
+    alert("編集するグループを選択してください。");
+    return;
+  }
+
   area.textContent = "問題を読み込んでいます...";
 
   try {
-    const [questionSnapshot, groupSnapshot] = await Promise.all([
-      getDocs(collection(db, "questions")),
-      getDocs(collection(db, "groups"))
-    ]);
+ // 選択欄からグループ名を取得
+const groupSelect =
+  document.getElementById("manageGroupSelect");
 
-    const groupNames = new Map();
-    groupSnapshot.forEach(d => {
-      groupNames.set(d.id, d.data().name || d.id);
-    });
+const groupName =
+  groupSelect.selectedOptions[0]?.textContent || groupId;
+
+// 対象グループの問題だけを取得
+const questionSnapshot = await getDocs(
+  query(
+    collection(db, "questions"),
+    where("groupId", "==", groupId)
+  )
+);
+
+// 読み込み途中で選択対象が変わった場合は表示しない
+if (
+  document.getElementById("examType").value !== examId ||
+  document.getElementById("manageGroupSelect").value !== groupId
+) {
+  return;
+}
+
+// 取得済みのグループ名を利用
+const groupNames = new Map([[groupId, groupName]]);
 
     const questions = questionSnapshot.docs
       .map(d => ({ id: d.id, ...d.data() }))
@@ -1194,8 +1271,29 @@ if (q.imageUrl || q.image) {
             answer: Number(updatedAnswer)
           });
 
-          alert("問題を更新しました。");
-          await loadManageQuestions();
+          // 編集した問題のデータを更新
+q.question = updatedQuestion;
+q.choice1 = updatedChoices[0];
+q.choice2 = updatedChoices[1];
+q.choice3 = updatedChoices[2];
+q.choice4 = updatedChoices[3];
+q.answer = Number(updatedAnswer);
+
+// 問題文の表示を更新
+question.textContent = q.question;
+
+// 選択肢と正解の表示を更新
+const paragraphs = box.querySelectorAll("p");
+
+for (let i = 1; i <= 4; i++) {
+  paragraphs[i].textContent = `${i}. ${q["choice" + i]}`;
+  paragraphs[i].style.fontWeight =
+    q.answer === i ? "bold" : "normal";
+}
+
+answer.textContent = `正解：${q.answer}`;
+
+alert("問題を更新しました。");
 
         } catch (error) {
           console.error("問題更新エラー：", error);
@@ -1255,8 +1353,26 @@ imageDeleteButton.addEventListener("click", async () => {
       }
     }
 
-    alert("問題から画像を削除しました。");
-    await loadManageQuestions();
+    // 問題の画像データを更新
+q.image = "";
+q.imageUrl = "";
+q.imagePath = "";
+
+// 画面から画像を削除
+const currentImage = box.querySelector("img");
+
+if (currentImage) {
+  currentImage.remove();
+}
+
+// 画像ボタンの表示を更新
+imageButton.textContent = "画像追加";
+
+// 画像削除ボタンを非表示にする
+imageDeleteButton.style.display = "none";
+imageDeleteButton.disabled = false;
+
+alert("問題から画像を削除しました。");
 
   } catch (error) {
     console.error("画像削除エラー：", error);
@@ -1323,8 +1439,41 @@ if (oldImagePath && oldImagePath !== imagePath) {
     console.warn("古い画像を削除できませんでした：", error);
   }
 }
-    alert("画像を登録しました。");
-    await loadManageQuestions();
+    // 問題の画像データを更新
+q.imageUrl = imageUrl;
+q.imagePath = imagePath;
+
+// 現在の画像を取得
+let img = box.querySelector("img");
+
+// 画像がない場合は新しく作成
+if (!img) {
+  img = document.createElement("img");
+  img.alt = "問題の画像";
+  img.style.display = "block";
+  img.style.maxWidth = "100%";
+  img.style.maxHeight = "350px";
+  img.style.width = "auto";
+  img.style.height = "auto";
+  img.style.objectFit = "contain";
+  img.style.margin = "12px auto";
+
+  // 問題文の直後に画像を挿入
+  question.after(img);
+}
+
+// 新しい画像を表示
+img.src = imageUrl;
+
+// 画像ボタンの表示を更新
+imageButton.textContent = "画像変更";
+imageDeleteButton.style.display = "inline-block";
+imageDeleteButton.disabled = false;
+
+// ファイル選択欄をリセット
+imageInput.value = "";
+
+alert("画像を登録しました。");
 
   } catch (error) {
     console.error("画像登録エラー：", error);
@@ -1357,10 +1506,35 @@ if (oldImagePath && oldImagePath !== imagePath) {
           // Firestoreから問題を削除
           await deleteDoc(doc(db, "questions", q.id));
 
-          alert("問題を削除しました。");
+          // 削除した問題を画面から取り除く
+box.remove();
 
-          // 問題一覧を更新
-          await loadManageQuestions();
+// 問題一覧のデータから削除
+const deletedIndex = questions.findIndex(
+  item => item.id === q.id
+);
+
+if (deletedIndex !== -1) {
+  questions.splice(deletedIndex, 1);
+}
+
+// 登録済み問題数を更新
+count.textContent = `登録済み：${questions.length}問`;
+
+// 残りの問題番号を振り直す
+area.querySelectorAll("strong").forEach((heading, i) => {
+  heading.textContent = heading.textContent.replace(
+    /^問題\d+/,
+    `問題${i + 1}`
+  );
+});
+
+// 問題がなくなった場合
+if (questions.length === 0) {
+  area.append("このグループには問題が登録されていません。");
+}
+
+alert("問題を削除しました。");
 
         } catch (error) {
           console.error("問題削除エラー：", error);
@@ -1382,6 +1556,13 @@ if (oldImagePath && oldImagePath !== imagePath) {
 
 document.getElementById("loadQuestionsButton")
   .addEventListener("click", loadManageQuestions);
+
+// グループ変更時に以前の問題一覧を消す
+document.getElementById("manageGroupSelect")
+  .addEventListener("change", () => {
+    document.getElementById("questionManageArea")
+      .replaceChildren();
+  });
 
 </script>
 
