@@ -518,7 +518,9 @@ import {
   collection,
   getDocs,
   doc,
-  getDoc
+  getDoc,
+  query,
+  where
 } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
 
   // TODO: Add SDKs for Firebase products that you want to use
@@ -539,11 +541,28 @@ import {
   const db = getFirestore(app);
   
 
-async function loadQuestions() {
+async function loadQuestions(examId) {
   try {
-    // 問題とグループ設定を取得
-    const snapshot = await getDocs(collection(db, "questions"));
-    const groupSnapshot = await getDocs(collection(db, "groups"));
+    // 対象科目が指定されていない場合は取得しない
+    if (!examId) {
+      return [];
+    }
+
+    // 対象科目の問題だけを取得
+    const snapshot = await getDocs(
+      query(
+        collection(db, "questions"),
+        where("examId", "==", examId)
+      )
+    );
+
+    // 対象科目のグループ設定だけを取得
+    const groupSnapshot = await getDocs(
+      query(
+        collection(db, "groups"),
+        where("examId", "==", examId)
+      )
+    );
 
     // 先生がチェックしたグループを取得
     const enabledGroups = new Set();
@@ -595,7 +614,6 @@ async function loadQuestions() {
   }
 }
 
-  loadQuestions();
   
 async function getEnabledGroupIds(examId) {
   const snapshot = await getDocs(collection(db, "groups"));
@@ -694,6 +712,9 @@ async function verifyAndStartQuiz() {
 
   // 判定された検定を設定
   window.selectedExam = examId;
+
+  // 対象科目の問題だけを取得
+await loadQuestions(examId);
 
   // 既存の学習開始処理を実行
   startQuiz();
