@@ -114,7 +114,8 @@ let wrongQuestions = [];
 
 // 復習中かどうかを判定する
 let isReviewMode = false;
-
+// 問題ごとの解答結果を一時的に記録する
+let answerRecords = new Map();
 // 制限時間の設定
 const TIME_LIMIT = 20;
 let timeLeft = TIME_LIMIT;
@@ -239,6 +240,10 @@ if (availableQuestions.length < QUESTION_COUNT) {
 // 通常学習を開始するときに復習記録をリセット
 wrongQuestions = [];
 isReviewMode = false;
+
+// 今回の学習の解答記録をリセット
+answerRecords.clear();
+
   showQuestion();
 }
 
@@ -412,9 +417,12 @@ if (q.imageUrl || q.image) {
       `残り時間：${timeLeft}秒`;
 
     if (timeLeft <= 0) {
-      clearInterval(timerId);
+  clearInterval(timerId);
 
-        // 時間切れの問題を復習用に記録
+  // 時間切れを不正解として集計
+  recordAnswer(q, false);
+
+    // 時間切れの問題を復習用に記録
   wrongQuestions.push(q);
 
       document.querySelectorAll("#choices button")
@@ -431,12 +439,35 @@ if (q.imageUrl || q.image) {
 
 
 
+// 問題ごとの解答結果を記録する
+function recordAnswer(q, correct) {
+
+  // 復習モードでは記録しない
+  if (isReviewMode) return;
+
+  // 問題IDがない場合は記録しない
+  if (!q.id) return;
+
+  // 同じ問題の二重集計を防ぐ
+  if (answerRecords.has(q.id)) return;
+
+    // 解答結果を記録する
+  answerRecords.set(q.id, correct);
+
+  // Firestoreに解答結果を保存する
+  window.saveAnswerStats(q, correct);
+
+}
+
 function checkAnswer(selected) {
   // 解答した瞬間にタイマーを停止
   clearInterval(timerId);
 
-  const q = quizQuestions[current];
+    const q = quizQuestions[current];
 const correct = selected === q.answer;
+
+// 問題ごとの解答結果を記録する
+recordAnswer(q, correct);
 
 if (correct) {
   score++;
@@ -520,7 +551,9 @@ import {
   doc,
   getDoc,
   query,
-  where
+  where,
+  setDoc,
+  increment
 } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
 
   // TODO: Add SDKs for Firebase products that you want to use
@@ -539,7 +572,24 @@ import {
   // Initialize Firebase
   const app = initializeApp(firebaseConfig);
   const db = getFirestore(app);
-  
+
+// 問題ごとの解答結果をFirestoreに保存
+window.saveAnswerStats = async function(q, correct) {
+  try {
+    await setDoc(
+      doc(db, "questionStats", q.id),
+      {
+        examId: q.examId,
+        groupId: q.groupId,
+        answerCount: increment(1),
+        wrongCount: increment(correct ? 0 : 1)
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    console.error("解答結果の保存に失敗しました：", error);
+  }
+};
 
 async function loadQuestions(examId) {
   try {
