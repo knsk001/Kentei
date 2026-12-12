@@ -1108,6 +1108,38 @@ codes.forEach(item => {
   }
 }
 
+// 対象グループの解答集計を取得
+async function loadQuestionStats(examId, groupId) {
+
+  const snapshot = await getDocs(
+    query(
+      collection(db, "questionStats"),
+      where("groupId", "==", groupId)
+    )
+  );
+
+  const stats = new Map();
+
+  snapshot.forEach(d => {
+    const data = d.data();
+
+    if (data.examId !== examId) return;
+
+    const answerCount = data.answerCount || 0;
+    const wrongCount = data.wrongCount || 0;
+
+    stats.set(d.id, {
+      answerCount,
+      wrongCount,
+      wrongRate: answerCount > 0
+        ? wrongCount / answerCount * 100
+        : 0
+    });
+  });
+
+  return stats;
+}
+
 // 問題確認モード用
 let reviewQuestions = [];
 let reviewIndex = 0;
@@ -1189,10 +1221,38 @@ document.getElementById("reviewQuestionsButton")
           (q.reviewStatus || "unchecked") === statusMap[mode]
         );
 
-      if (reviewQuestions.length === 0) {
+            if (reviewQuestions.length === 0) {
         alert("該当する問題がありません。");
         return;
       }
+
+      // 対象グループの解答集計を取得
+      const targetQuestions = reviewQuestions;
+      const stats = await loadQuestionStats(examId, groupId);
+
+      // 読み込み中に選択対象が変わった場合は中止
+      if (
+        reviewQuestions !== targetQuestions ||
+        document.getElementById("examType").value !== examId ||
+        document.getElementById("manageGroupSelect").value !== groupId
+      ) {
+        return;
+      }
+
+      // 問題ごとに集計結果を追加
+      reviewQuestions.forEach(q => {
+        const data = stats.get(q.id);
+
+        q.answerCount = data?.answerCount || 0;
+        q.wrongCount = data?.wrongCount || 0;
+        q.wrongRate = data?.wrongRate || 0;
+      });
+
+      // 不正解率の高い順に並べ替える
+      reviewQuestions.sort((a, b) =>
+        b.wrongRate - a.wrongRate ||
+        b.answerCount - a.answerCount
+      );
 
       reviewIndex = 0;
       reviewAnswered = false;
@@ -1233,6 +1293,74 @@ function showReviewQuestion() {
   count.textContent =
     `第${reviewIndex + 1}問／全${reviewQuestions.length}問`;
   area.appendChild(count);
+
+// 生徒の解答集計を表示
+const statsArea = document.createElement("div");
+
+const answerCount = q.answerCount || 0;
+const wrongCount = q.wrongCount || 0;
+const wrongRate = q.wrongRate || 0;
+
+statsArea.textContent =
+  answerCount > 0
+    ? `解答回数：${answerCount}回 ／ 不正解：${wrongCount}回 ／ 不正解率：${wrongRate.toFixed(1)}％`
+    : "解答データはまだありません。";
+
+statsArea.style.padding = "12px";
+statsArea.style.marginBottom = "15px";
+statsArea.style.borderRadius = "8px";
+statsArea.style.fontSize = "18px";
+statsArea.style.fontWeight = "bold";
+
+statsArea.style.backgroundColor =
+  answerCount === 0 ? "#eeeeee" :
+  wrongRate >= 70 ? "#ffe4e4" :
+  wrongRate >= 50 ? "#fff3cd" :
+  "#e5f6e5";
+
+area.appendChild(statsArea);
+
+// 集計リセットボタン
+const resetStatsButton = document.createElement("button");
+
+resetStatsButton.textContent = "集計をリセット";
+resetStatsButton.style.backgroundColor = "#777777";
+resetStatsButton.style.marginBottom = "15px";
+resetStatsButton.disabled = answerCount === 0;
+
+resetStatsButton.onclick = async () => {
+
+  if (!confirm(
+    "この問題の解答回数と不正解回数をリセットしますか？\n" +
+    "ほかの問題の集計には影響しません。"
+  )) return;
+
+  resetStatsButton.disabled = true;
+
+  try {
+
+    await deleteDoc(doc(db, "questionStats", q.id));
+
+    q.answerCount = 0;
+    q.wrongCount = 0;
+    q.wrongRate = 0;
+
+    alert("この問題の集計をリセットしました。");
+
+    if (resetStatsButton.isConnected) {
+      showReviewQuestion();
+    }
+
+  } catch (error) {
+
+    console.error(error);
+    alert("集計のリセットに失敗しました。");
+    resetStatsButton.disabled = false;
+
+  }
+};
+
+area.appendChild(resetStatsButton);
 
 // 問題の確認状況
 const status = document.createElement("p");
