@@ -166,10 +166,25 @@
   <button id="loadQuestionsButton">
     登録済み問題を表示
   </button>
+
+  <button id="reviewQuestionsButton"
+          style="margin-left:10px; background:#2e7d32;">
+    問題確認モード
+  </button>
 </p>
 
 <div id="questionManageArea"
      style="margin-top:20px; text-align:left;">
+</div>
+
+<!-- 問題確認モードの表示領域 -->
+<div id="questionReviewArea"
+     style="display:none;
+            margin-top:20px;
+            padding:20px;
+            text-align:left;
+            background:#f3f6fa;
+            border-radius:12px;">
 </div>
 
 <hr>
@@ -1093,7 +1108,553 @@ codes.forEach(item => {
   }
 }
 
+// 問題確認モード用
+let reviewQuestions = [];
+let reviewIndex = 0;
+let reviewAnswered = false;
+
+// 問題確認モードの開始
+document.getElementById("reviewQuestionsButton")
+  .addEventListener("click", async () => {
+
+    const groupId =
+      document.getElementById("manageGroupSelect").value;
+
+    const examId =
+      document.getElementById("examType").value;
+
+    if (!auth.currentUser) return;
+
+    if (!groupId) {
+      alert("グループを選択してください。");
+      return;
+    }
+
+    const mode = prompt(
+      "確認する問題を選択してください。\n\n" +
+      "1：すべての問題\n" +
+      "2：未確認の問題\n" +
+      "3：確認済みの問題\n" +
+      "4：要修正の問題",
+      "1"
+    );
+
+    if (mode === null) return;
+
+    if (!["1", "2", "3", "4"].includes(mode)) {
+      alert("1～4を入力してください。");
+      return;
+    }
+
+    resetReviewMode();
+
+    const button =
+      document.getElementById("reviewQuestionsButton");
+
+    button.disabled = true;
+
+    const currentQuestions = reviewQuestions;
+
+    try {
+
+      const snapshot = await getDocs(
+        query(
+          collection(db, "questions"),
+          where("groupId", "==", groupId)
+        )
+      );
+
+      if (
+        reviewQuestions !== currentQuestions ||
+        document.getElementById("examType").value !== examId ||
+        document.getElementById("manageGroupSelect").value !== groupId
+      ) {
+        return;
+      }
+
+      const statusMap = {
+        "2": "unchecked",
+        "3": "checked",
+        "4": "needsFix"
+      };
+
+      reviewQuestions = snapshot.docs
+        .map(d => ({
+          ...d.data(),
+          id: d.id
+        }))
+        .filter(q => q.examId === examId)
+        .filter(q =>
+          mode === "1" ||
+          (q.reviewStatus || "unchecked") === statusMap[mode]
+        );
+
+      if (reviewQuestions.length === 0) {
+        alert("該当する問題がありません。");
+        return;
+      }
+
+      reviewIndex = 0;
+      reviewAnswered = false;
+
+      document.getElementById("questionManageArea")
+        .style.display = "none";
+
+      document.getElementById("questionReviewArea")
+        .style.display = "block";
+
+      showReviewQuestion();
+
+    } catch (error) {
+
+      console.error(error);
+      alert("問題の取得に失敗しました。");
+
+    } finally {
+
+      button.disabled = false;
+
+    }
+  });
+
+// 確認する問題を表示
+function showReviewQuestion() {
+
+  const area = document.getElementById("questionReviewArea");
+  const q = reviewQuestions[reviewIndex];
+
+  if (!q) return;
+
+  reviewAnswered = false;
+  area.replaceChildren();
+
+  // 問題番号
+  const count = document.createElement("h3");
+  count.textContent =
+    `第${reviewIndex + 1}問／全${reviewQuestions.length}問`;
+  area.appendChild(count);
+
+// 問題の確認状況
+const status = document.createElement("p");
+
+const reviewStatus = q.reviewStatus || "unchecked";
+
+const statusLabels = {
+  unchecked: "⚪ 未確認",
+  checked: "🟢 確認済み",
+  needsFix: "🟡 要修正"
+};
+
+status.textContent =
+  "確認状況：" +
+  (statusLabels[reviewStatus] || "⚪ 未確認");
+
+status.style.fontSize = "18px";
+status.style.fontWeight = "bold";
+
+area.appendChild(status);
+
+// 確認状況の変更
+const statusSelect = document.createElement("select");
+
+const statusOptions = [
+  ["unchecked", "未確認"],
+  ["checked", "確認済み"],
+  ["needsFix", "要修正"]
+];
+
+statusOptions.forEach(([value, label]) => {
+
+  const option = document.createElement("option");
+  option.value = value;
+  option.textContent = label;
+
+  statusSelect.appendChild(option);
+});
+
+statusSelect.value = reviewStatus;
+statusSelect.style.fontSize = "18px";
+statusSelect.style.marginBottom = "15px";
+
+statusSelect.onchange = async () => {
+
+  const newStatus = statusSelect.value;
+  statusSelect.disabled = true;
+
+  try {
+
+    await updateDoc(
+      doc(db, "questions", q.id),
+      { reviewStatus: newStatus }
+    );
+
+    q.reviewStatus = newStatus;
+
+    status.textContent =
+      "確認状況：" + statusLabels[newStatus];
+
+  } catch (error) {
+
+    console.error(error);
+    alert("確認状況の保存に失敗しました。");
+
+    statusSelect.value =
+      q.reviewStatus || "unchecked";
+
+  } finally {
+
+    statusSelect.disabled = false;
+
+  }
+};
+
+area.appendChild(statusSelect);
+
+// 問題文
+  const question = document.createElement("p");
+  question.textContent = q.question;
+  question.style.fontSize = "22px";
+  question.style.whiteSpace = "pre-wrap";
+  area.appendChild(question);
+
+// 問題画像の表示
+const imageSrc = q.imageUrl ||
+  (q.image ? "images/" + q.image : "");
+
+if (imageSrc) {
+
+  const img = document.createElement("img");
+
+  img.src = imageSrc;
+  img.style.display = "block";
+  img.style.maxWidth = "100%";
+  img.style.maxHeight = "350px";
+  img.style.margin = "15px auto";
+  img.style.cursor = "pointer";
+  img.alt = "問題画像";
+
+  img.onclick = () => {
+    window.open(imageSrc, "_blank", "noopener");
+  };
+
+  area.appendChild(img);
+}
+
+// 選択肢
+for (let i = 1; i <= 4; i++) {
+
+    const button = document.createElement("button");
+
+    button.textContent = `${i}．${q["choice" + i]}`;
+    button.style.display = "block";
+    button.style.width = "100%";
+    button.style.margin = "10px 0";
+    button.style.padding = "12px";
+    button.style.fontSize = "20px";
+    button.style.textAlign = "left";
+
+    button.className = "reviewChoice";
+
+// 正誤判定
+button.addEventListener("click", () => {
+
+  if (reviewAnswered) return;
+
+  reviewAnswered = true;
+
+  const correct = Number(q.answer);
+
+  const buttons = area.querySelectorAll(".reviewChoice");
+
+  buttons.forEach((b, index) => {
+
+    if (index + 1 === correct) {
+      b.style.backgroundColor = "#2e7d32";
+      b.style.color = "white";
+    } else if (index + 1 === i) {
+      b.style.backgroundColor = "#d32f2f";
+      b.style.color = "white";
+    }
+
+  });
+
+  document.getElementById("reviewResult").textContent =
+    i === correct
+      ? "正解です！"
+      : `不正解です。登録されている正解：${correct}．${q["choice" + correct]}`;
+
+});
+
+area.appendChild(button);
+  }
+
+  // 正誤の表示領域
+  const result = document.createElement("p");
+  result.id = "reviewResult";
+  result.style.fontSize = "20px";
+    area.appendChild(result);
+
+// 問題の編集ボタン
+const editButton = document.createElement("button");
+editButton.textContent = "問題を編集";
+editButton.style.backgroundColor = "#e67e22";
+editButton.style.marginRight = "10px";
+editButton.style.marginBottom = "15px";
+
+editButton.onclick = () => {
+  editReviewQuestion(q);
+};
+
+area.appendChild(editButton);
+
+// 問題の削除ボタン
+const deleteButton = document.createElement("button");
+deleteButton.textContent = "問題を削除";
+deleteButton.style.backgroundColor = "#d32f2f";
+deleteButton.style.marginRight = "10px";
+deleteButton.style.marginBottom = "15px";
+
+deleteButton.onclick = async () => {
+
+  if (!confirm(
+    "次の問題を削除しますか？\n\n" +
+    q.question +
+    "\n\n削除すると元に戻せません。"
+  )) {
+    return;
+  }
+
+  const targetQuestions = reviewQuestions;
+
+  area.querySelectorAll("button").forEach(b => {
+    b.disabled = true;
+  });
+
+  try {
+
+    await deleteDoc(doc(db, "questions", q.id));
+
+    alert("問題を削除しました。");
+
+    if (reviewQuestions !== targetQuestions) return;
+
+    const index = reviewQuestions.findIndex(
+      item => item.id === q.id
+    );
+
+    if (index !== -1) {
+      reviewQuestions.splice(index, 1);
+    }
+
+    if (!deleteButton.isConnected) return;
+
+    if (reviewQuestions.length === 0) {
+
+  reviewIndex = 0;
+  reviewAnswered = false;
+
+  area.replaceChildren();
+  area.style.display = "none";
+
+  const manageArea =
+    document.getElementById("questionManageArea");
+
+  manageArea.style.display = "block";
+  manageArea.textContent =
+    "登録されている問題がありません。";
+
+  return;
+}
+
+    reviewIndex = Math.min(
+      reviewIndex,
+      reviewQuestions.length - 1
+    );
+
+    showReviewQuestion();
+
+  } catch (error) {
+
+    console.error(error);
+    alert("問題の削除に失敗しました。");
+
+    if (deleteButton.isConnected) {
+      showReviewQuestion();
+    }
+
+  }
+};
+
+area.appendChild(deleteButton);
+
+// 前の問題へ
+  const prevButton = document.createElement("button");
+  prevButton.textContent = "前の問題へ";
+  prevButton.disabled = reviewIndex === 0;
+  prevButton.style.marginRight = "10px";
+
+  prevButton.onclick = () => {
+    reviewIndex--;
+    showReviewQuestion();
+  };
+
+  area.appendChild(prevButton);
+
+  // 次の問題へ
+  const nextButton = document.createElement("button");
+  nextButton.textContent = "次の問題へ";
+  nextButton.disabled =
+    reviewIndex === reviewQuestions.length - 1;
+
+  nextButton.onclick = () => {
+    reviewIndex++;
+    showReviewQuestion();
+  };
+
+    area.appendChild(nextButton);
+
+  // 問題確認モードを終了
+  const closeButton = document.createElement("button");
+
+  closeButton.textContent = "確認モードを終了";
+  closeButton.style.backgroundColor = "#666666";
+  closeButton.style.marginLeft = "10px";
+
+  closeButton.onclick = () => {
+
+    reviewQuestions = [];
+    reviewIndex = 0;
+    reviewAnswered = false;
+
+    area.replaceChildren();
+    area.style.display = "none";
+
+    const manageArea =
+      document.getElementById("questionManageArea");
+
+    manageArea.replaceChildren();
+    manageArea.style.display = "block";
+  };
+
+  area.appendChild(closeButton);
+}
+
+// 確認中の問題を編集
+function editReviewQuestion(q) {
+
+  const area = document.getElementById("questionReviewArea");
+  area.replaceChildren();
+
+  const title = document.createElement("h3");
+  title.textContent = "問題の編集";
+  area.appendChild(title);
+
+  const fields = {};
+
+  const items = [
+    ["question", "問題文"],
+    ["choice1", "選択肢1"],
+    ["choice2", "選択肢2"],
+    ["choice3", "選択肢3"],
+    ["choice4", "選択肢4"],
+    ["answer", "正解番号（1～4）"]
+  ];
+
+  items.forEach(([key, label]) => {
+
+    const p = document.createElement("p");
+    p.textContent = label;
+    area.appendChild(p);
+
+    const input = document.createElement("textarea");
+    input.value = q[key] ?? "";
+    input.style.width = "100%";
+    input.style.boxSizing = "border-box";
+    input.style.fontSize = "18px";
+    input.rows = key === "question" ? 4 : 2;
+
+    fields[key] = input;
+    area.appendChild(input);
+  });
+
+  // 保存ボタン
+  const saveButton = document.createElement("button");
+  saveButton.textContent = "変更を保存";
+  saveButton.style.backgroundColor = "#2e7d32";
+  saveButton.style.margin = "15px 10px 0 0";
+
+  saveButton.onclick = async () => {
+
+    const data = {};
+
+    for (const key in fields) {
+      data[key] = fields[key].value.trim();
+
+      if (!data[key]) {
+        alert("未入力の項目があります。");
+        return;
+      }
+    }
+
+    data.answer = Number(data.answer);
+
+// 編集した問題は未確認に戻す
+data.reviewStatus = "unchecked";
+
+if (![1, 2, 3, 4].includes(data.answer)) {
+      alert("正解番号は1～4で入力してください。");
+      return;
+    }
+
+    if (!confirm("この問題の変更を保存しますか？")) {
+      return;
+    }
+
+    saveButton.disabled = true;
+    cancelButton.disabled = true;
+
+    try {
+
+      await updateDoc(
+        doc(db, "questions", q.id),
+        data
+      );
+
+      Object.assign(q, data);
+
+      alert("変更を保存しました。");
+
+      if (saveButton.isConnected) {
+        showReviewQuestion();
+      }
+
+    } catch (error) {
+
+      console.error(error);
+      alert("保存に失敗しました。");
+      saveButton.disabled = false;
+      cancelButton.disabled = false;
+
+    }
+  };
+
+  area.appendChild(saveButton);
+
+  // キャンセルボタン
+  const cancelButton = document.createElement("button");
+  cancelButton.textContent = "キャンセル";
+
+  cancelButton.onclick = () => {
+    showReviewQuestion();
+  };
+
+  area.appendChild(cancelButton);
+}
+
 async function loadManageQuestions() {
+
+  resetReviewMode();
+
   const area = document.getElementById("questionManageArea");
   const examId = document.getElementById("examType").value;
   const groupId = document.getElementById("manageGroupSelect").value;
@@ -1562,6 +2123,34 @@ document.getElementById("manageGroupSelect")
   .addEventListener("change", () => {
     document.getElementById("questionManageArea")
       .replaceChildren();
+  });
+
+// 科目・グループ変更時に確認モードを終了
+function resetReviewMode() {
+
+  reviewQuestions = [];
+  reviewIndex = 0;
+  reviewAnswered = false;
+
+  const reviewArea =
+    document.getElementById("questionReviewArea");
+
+  reviewArea.replaceChildren();
+  reviewArea.style.display = "none";
+
+  const manageArea =
+    document.getElementById("questionManageArea");
+
+  manageArea.replaceChildren();
+  manageArea.style.display = "block";
+}
+
+["courseType", "examType", "manageGroupSelect"]
+  .forEach(id => {
+
+    document.getElementById(id)
+      .addEventListener("change", resetReviewMode);
+
   });
 
 </script>
