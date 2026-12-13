@@ -208,6 +208,39 @@
   まだ受験番号は表示されていません。
 </div>
 
+<hr>
+
+<h3>⑥ 重複・類似問題チェック</h3>
+
+<p>検索対象を選択してください。</p>
+
+<select id="duplicateScope" style="padding:10px;">
+  <option value="exam" selected>選択中の科目</option>
+  <option value="group">選択中のグループ</option>
+  <option value="all">すべての登録済み問題</option>
+</select>
+
+<p>
+  類似度：
+  <select id="duplicateThreshold" style="padding:10px;">
+    <option value="70">70％以上</option>
+    <option value="75">75％以上</option>
+    <option value="80">80％以上</option>
+    <option value="85" selected>85％以上</option>
+    <option value="90">90％以上</option>
+    <option value="95">95％以上</option>
+    <option value="100">100％</option>
+  </select>
+</p>
+
+<button id="duplicateSearchButton">
+  重複・類似問題を検索する
+</button>
+
+<div id="duplicateResultArea"
+     style="margin-top:20px; text-align:left;">
+</div>
+
   </section>
 </main>
 
@@ -1107,6 +1140,91 @@ codes.forEach(item => {
     list.textContent = "受験番号を取得できませんでした。";
   }
 }
+
+// 重複・類似問題の検索用データ
+let duplicateQuestions = [];
+
+// 重複・類似問題の検索
+document.getElementById("duplicateSearchButton")
+  .addEventListener("click", async () => {
+
+    const button =
+      document.getElementById("duplicateSearchButton");
+
+    const area =
+      document.getElementById("duplicateResultArea");
+
+    const scope =
+      document.getElementById("duplicateScope").value;
+
+    const examId =
+      document.getElementById("examType").value;
+
+    const groupId =
+      document.getElementById("manageGroupSelect").value;
+
+    if (!auth.currentUser) {
+      alert("先生用アカウントでログインしてください。");
+      return;
+    }
+
+    if (scope === "group" && !groupId) {
+      alert("グループを選択してください。");
+      return;
+    }
+
+    if (scope === "all" && !confirm(
+      "すべての登録済み問題を読み込みます。\n" +
+      "よろしいですか？"
+    )) return;
+
+    button.disabled = true;
+    duplicateQuestions = [];
+    area.textContent = "問題データを読み込んでいます...";
+
+    try {
+
+      let target = collection(db, "questions");
+
+      if (scope === "exam") {
+        target = query(
+          target,
+          where("examId", "==", examId)
+        );
+      }
+
+      if (scope === "group") {
+        target = query(
+          target,
+          where("groupId", "==", groupId)
+        );
+      }
+
+      const snapshot = await getDocs(target);
+
+      duplicateQuestions = snapshot.docs
+        .map(d => ({
+          ...d.data(),
+          id: d.id
+        }))
+        .filter(q =>
+          scope === "all" || q.examId === examId
+        );
+
+      area.textContent =
+        `${duplicateQuestions.length}問を取得しました。`;
+
+    } catch (error) {
+
+      console.error("重複検索エラー：", error);
+      area.textContent = "問題データの取得に失敗しました。";
+
+    } finally {
+
+      button.disabled = false;
+
+    }
+  });
 
 // 対象グループの解答集計を取得
 async function loadQuestionStats(examId, groupId) {
