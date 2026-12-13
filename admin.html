@@ -1144,6 +1144,153 @@ codes.forEach(item => {
 // 重複・類似問題の検索用データ
 let duplicateQuestions = [];
 
+// 比較用に文字列を統一する
+function normalizeDuplicateText(text) {
+  return String(text ?? "")
+    .normalize("NFKC")
+    .replace(/\s+/g, "");
+}
+
+// 問題内容の比較用データを作成
+function makeDuplicateKey(q, normalize = false) {
+
+  const convert = value =>
+    normalize
+      ? normalizeDuplicateText(value)
+      : String(value ?? "");
+
+  const choices = [1, 2, 3, 4]
+    .map(i => convert(q["choice" + i]))
+    .sort();
+
+  const correctAnswer =
+    convert(q["choice" + Number(q.answer)]);
+
+  return JSON.stringify([
+    convert(q.question),
+    choices,
+    correctAnswer,
+    q.imageUrl || q.image || ""
+  ]);
+}
+
+// 完全一致・表記違いの判定
+function getDuplicateType(a, b) {
+
+  if (makeDuplicateKey(a) === makeDuplicateKey(b)) {
+    return "完全一致";
+  }
+
+  if (
+    makeDuplicateKey(a, true) ===
+    makeDuplicateKey(b, true)
+  ) {
+    return "表記違い";
+  }
+
+  if (
+    normalizeDuplicateText(a.question) ===
+    normalizeDuplicateText(b.question)
+  ) {
+    return "問題文一致";
+  }
+
+  return "";
+}
+
+// 文字列を2文字ずつに分割
+function makeDuplicateBigrams(text) {
+
+  const result = new Map();
+
+  for (let i = 0; i < text.length - 1; i++) {
+
+    const key = text.slice(i, i + 2);
+
+    result.set(key, (result.get(key) || 0) + 1);
+
+  }
+
+  return result;
+}
+
+// 問題文の類似度を計算
+function calculateDuplicateSimilarity(a, b) {
+
+  if (!a || !b) return 0;
+  if (a === b) return 100;
+  if (a.length < 2 || b.length < 2) return 0;
+
+  const mapA = makeDuplicateBigrams(a);
+  const mapB = makeDuplicateBigrams(b);
+
+  let common = 0;
+
+  for (const [key, count] of mapA) {
+
+    common += Math.min(
+      count,
+      mapB.get(key) || 0
+    );
+
+  }
+
+  return 200 * common /
+    (a.length + b.length - 2);
+}
+
+// 重複・類似問題の候補を抽出
+function findDuplicateQuestions(questions, threshold) {
+
+  const results = [];
+
+  const items = questions.map(q => ({
+    q,
+    text: normalizeDuplicateText(q.question)
+  }));
+
+  for (let i = 0; i < items.length; i++) {
+
+    for (let j = i + 1; j < items.length; j++) {
+
+      const a = items[i];
+      const b = items[j];
+
+      if (!a.text || !b.text) continue;
+
+      // 文字数の差が大きい問題は比較対象外
+      const maxScore =
+        200 * Math.min(a.text.length, b.text.length) /
+        (a.text.length + b.text.length);
+
+      if (maxScore < threshold) continue;
+
+      const score = calculateDuplicateSimilarity(
+        a.text,
+        b.text
+      );
+
+      if (score < threshold) continue;
+
+      const type =
+        getDuplicateType(a.q, b.q) || "類似問題";
+
+      results.push({
+        a: a.q,
+        b: b.q,
+        score,
+        type
+      });
+
+    }
+  }
+
+  // 類似度の高い順に並べ替える
+  results.sort((a, b) => b.score - a.score);
+
+  return results;
+}
+
 // 重複・類似問題の検索
 document.getElementById("duplicateSearchButton")
   .addEventListener("click", async () => {
@@ -1211,8 +1358,302 @@ document.getElementById("duplicateSearchButton")
           scope === "all" || q.examId === examId
         );
 
-      area.textContent =
-        `${duplicateQuestions.length}問を取得しました。`;
+            const threshold = Number(
+        document.getElementById("duplicateThreshold").value
+      );
+
+      const results = findDuplicateQuestions(
+        duplicateQuestions,
+        threshold
+      );
+
+      area.replaceChildren();
+
+      // 検索結果の件数
+      const summary = document.createElement("h4");
+
+      summary.textContent =
+        `検索対象：${duplicateQuestions.length}問 ／ ` +
+        `重複・類似候補：${results.length}組`;
+
+      area.appendChild(summary);
+
+      if (results.length === 0) {
+        area.append("該当する問題はありません。");
+        return;
+      }
+
+      // 問題の比較表示
+      function createQuestionBox(q) {
+
+        const box = document.createElement("div");
+
+        box.style.padding = "12px";
+        box.style.border = "1px solid #ccc";
+        box.style.borderRadius = "8px";
+        box.style.backgroundColor = "#ffffff";
+        box.style.minWidth = "0";
+        box.style.overflowWrap = "anywhere";
+
+        // 科目名
+        const subject = Object.values(courseSubjects)
+          .flat()
+          .find(s => s.id === q.examId);
+
+        // グループ名
+        let groupName = q.groupId || "未分類";
+
+        try {
+          const group = JSON.parse(q.groupId);
+          if (Array.isArray(group)) {
+            groupName = group[1] || groupName;
+          }
+        } catch (error) {}
+
+        const heading = document.createElement("strong");
+
+        heading.textContent =
+          `${subject?.name || q.examId} ／ ${groupName}`;
+
+        box.appendChild(heading);
+
+        // 確認状況
+        const status = document.createElement("p");
+
+        const statusLabels = {
+          unchecked: "未確認",
+          checked: "確認済み",
+          needsFix: "要修正"
+        };
+
+        status.textContent =
+          "確認状況：" +
+          (statusLabels[q.reviewStatus] || "未確認");
+
+        box.appendChild(status);
+
+        // 問題文
+        const question = document.createElement("p");
+
+        question.textContent = q.question;
+        question.style.fontSize = "18px";
+        question.style.whiteSpace = "pre-wrap";
+
+        box.appendChild(question);
+
+        // 問題画像
+        const imageSrc = q.imageUrl ||
+          (q.image ? "images/" + encodeURIComponent(q.image) : "");
+
+        if (imageSrc) {
+
+          const img = document.createElement("img");
+
+          img.src = imageSrc;
+          img.alt = "問題画像";
+          img.loading = "lazy";
+          img.style.maxWidth = "100%";
+          img.style.maxHeight = "250px";
+          img.style.cursor = "pointer";
+
+          img.onclick = () => {
+            window.open(imageSrc, "_blank", "noopener");
+          };
+
+          box.appendChild(img);
+
+        }
+
+        // 選択肢と正解
+        for (let i = 1; i <= 4; i++) {
+
+          const choice = document.createElement("p");
+
+          choice.textContent = `${i}．${q["choice" + i]}`;
+          choice.style.margin = "6px 0";
+
+          if (Number(q.answer) === i) {
+            choice.style.color = "#2e7d32";
+            choice.style.fontWeight = "bold";
+            choice.textContent += "（正解）";
+          }
+
+                 box.appendChild(choice);
+
+        }
+
+        // 問題の削除ボタン
+        box.dataset.duplicateQuestionId = q.id;
+
+        const deleteButton = document.createElement("button");
+
+        deleteButton.textContent = "この問題を削除";
+        deleteButton.style.backgroundColor = "#d32f2f";
+        deleteButton.style.marginTop = "15px";
+
+        deleteButton.onclick = async () => {
+
+          if (!auth.currentUser) return;
+
+          if (!duplicateQuestions.some(item => item.id === q.id)) {
+            return;
+          }
+
+          if (!confirm(
+            "次の問題を削除しますか？\n\n" +
+            q.question +
+            "\n\nこの問題の解答集計も削除されます。" +
+            "\n削除すると元に戻せません。"
+          )) return;
+
+          const buttons = area.querySelectorAll("button");
+
+          buttons.forEach(b => {
+            b.disabled = true;
+          });
+
+          button.disabled = true;
+
+          try {
+
+            // 問題と解答集計をまとめて削除
+            const batch = writeBatch(db);
+
+            batch.delete(doc(db, "questions", q.id));
+            batch.delete(doc(db, "questionStats", q.id));
+
+            await batch.commit();
+
+            // 取得済みの問題データから削除
+            duplicateQuestions = duplicateQuestions.filter(
+              item => item.id !== q.id
+            );
+
+            // 削除した問題を含む候補を除外
+            for (let i = results.length - 1; i >= 0; i--) {
+
+              if (
+                results[i].a.id === q.id ||
+                results[i].b.id === q.id
+              ) {
+                results.splice(i, 1);
+              }
+
+            }
+
+            // 検索結果を再表示
+            resultList.replaceChildren();
+            displayedCount = 0;
+
+            summary.textContent =
+              `検索対象：${duplicateQuestions.length}問 ／ ` +
+              `重複・類似候補：${results.length}組`;
+
+            showMoreResults();
+
+            if (results.length === 0) {
+              resultList.textContent =
+                "該当する問題はありません。";
+            }
+
+            // 既存の問題一覧・確認モードをクリア
+            resetReviewMode();
+
+            document.getElementById("questionManageArea")
+              .replaceChildren();
+
+            alert("問題と解答集計を削除しました。");
+
+          } catch (error) {
+
+            console.error("問題削除エラー：", error);
+            alert("問題の削除に失敗しました。");
+
+          } finally {
+
+            buttons.forEach(b => {
+              b.disabled = false;
+            });
+
+            button.disabled = false;
+
+          }
+
+        };
+
+        box.appendChild(deleteButton);
+
+        return box;
+      }
+
+      // 検索結果を50組ずつ表示
+      let displayedCount = 0;
+
+      const resultList = document.createElement("div");
+      area.appendChild(resultList);
+
+      const moreButton = document.createElement("button");
+
+      function showMoreResults() {
+
+        const start = displayedCount;
+        const end = Math.min(start + 50, results.length);
+
+        for (let i = start; i < end; i++) {
+
+          const result = results[i];
+
+          const pair = document.createElement("div");
+
+          pair.style.backgroundColor = "#f3f6fa";
+          pair.style.padding = "15px";
+          pair.style.marginBottom = "20px";
+          pair.style.borderRadius = "10px";
+
+          const title = document.createElement("h4");
+
+          title.textContent =
+            `候補 ${i + 1} ／ ${result.type} ／ ` +
+            `類似度：${result.score.toFixed(1)}％`;
+
+          title.style.color =
+            result.type === "完全一致"
+              ? "#d32f2f"
+              : "#1769aa";
+
+          pair.appendChild(title);
+
+          const comparison = document.createElement("div");
+
+          comparison.style.display = "grid";
+          comparison.style.gridTemplateColumns =
+            "repeat(2, minmax(0, 1fr))";
+
+          comparison.style.gap = "12px";
+
+          comparison.appendChild(createQuestionBox(result.a));
+          comparison.appendChild(createQuestionBox(result.b));
+
+          pair.appendChild(comparison);
+          resultList.appendChild(pair);
+
+        }
+
+        displayedCount = end;
+
+        moreButton.textContent =
+          `さらに表示（${displayedCount}／${results.length}組）`;
+
+        moreButton.style.display =
+          displayedCount < results.length ? "block" : "none";
+
+      }
+
+      moreButton.onclick = showMoreResults;
+
+      area.appendChild(moreButton);
+
+      showMoreResults();
 
     } catch (error) {
 
