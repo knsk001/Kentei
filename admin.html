@@ -349,7 +349,8 @@ const manageGroupSelect =
   document.getElementById("manageGroupSelect");
 
 manageGroupSelect.innerHTML =
-  '<option value="">グループを選択してください</option>';
+  '<option value="">グループを選択してください</option>' +
+  '<option value="__all__">すべてのグループ</option>';
 
 // 以前表示していた問題一覧をクリア
 document.getElementById("questionManageArea").replaceChildren();
@@ -1688,12 +1689,19 @@ document.getElementById("duplicateSearchButton")
   });
 
 // 対象グループの解答集計を取得
+// 選択範囲の解答集計を取得
 async function loadQuestionStats(examId, groupId) {
+
+  const isAllGroups = groupId === "__all__";
 
   const snapshot = await getDocs(
     query(
       collection(db, "questionStats"),
-      where("groupId", "==", groupId)
+      where(
+        isAllGroups ? "examId" : "groupId",
+        "==",
+        isAllGroups ? examId : groupId
+      )
     )
   );
 
@@ -1768,10 +1776,17 @@ document.getElementById("reviewQuestionsButton")
 
     try {
 
+          // すべてのグループが選択されているか
+      const isAllGroups = groupId === "__all__";
+
       const snapshot = await getDocs(
         query(
           collection(db, "questions"),
-          where("groupId", "==", groupId)
+          where(
+            isAllGroups ? "examId" : "groupId",
+            "==",
+            isAllGroups ? examId : groupId
+          )
         )
       );
 
@@ -2381,18 +2396,22 @@ async function loadManageQuestions() {
   area.textContent = "問題を読み込んでいます...";
 
   try {
- // 選択欄からグループ名を取得
+// 選択欄からグループ名を取得
 const groupSelect =
   document.getElementById("manageGroupSelect");
 
-const groupName =
-  groupSelect.selectedOptions[0]?.textContent || groupId;
+// すべてのグループが選択されているか
+const isAllGroups = groupId === "__all__";
 
-// 対象グループの問題だけを取得
+// 選択範囲に応じて問題を取得
 const questionSnapshot = await getDocs(
   query(
     collection(db, "questions"),
-    where("groupId", "==", groupId)
+    where(
+      isAllGroups ? "examId" : "groupId",
+      "==",
+      isAllGroups ? examId : groupId
+    )
   )
 );
 
@@ -2404,8 +2423,12 @@ if (
   return;
 }
 
-// 取得済みのグループ名を利用
-const groupNames = new Map([[groupId, groupName]]);
+// 選択欄に登録されているグループ名を利用
+const groupNames = new Map(
+  Array.from(groupSelect.options)
+    .filter(o => o.value && o.value !== "__all__")
+    .map(o => [o.value, o.textContent])
+);
 
     const questions = questionSnapshot.docs
       .map(d => ({ id: d.id, ...d.data() }))
