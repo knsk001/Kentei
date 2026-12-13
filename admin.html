@@ -1361,10 +1361,16 @@ document.getElementById("duplicateSearchButton")
         );
       }
 
-      if (scope === "group") {
+            if (scope === "group") {
+        const isAllGroups = groupId === "__all__";
+
         target = query(
           target,
-          where("groupId", "==", groupId)
+          where(
+            isAllGroups ? "examId" : "groupId",
+            "==",
+            isAllGroups ? examId : groupId
+          )
         );
       }
 
