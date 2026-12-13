@@ -1256,7 +1256,27 @@ function findDuplicateQuestions(questions, threshold) {
       const a = items[i];
       const b = items[j];
 
-      if (!a.text || !b.text) continue;
+            if (!a.text || !b.text) continue;
+
+      // 画像ファイル名・URLが異なる問題は除外
+      const imageA = a.q.imageUrl || a.q.image || "";
+      const imageB = b.q.imageUrl || b.q.image || "";
+
+      if (imageA !== imageB) continue;
+
+      // 4つの選択肢の内容を比較
+      const choicesA = [1, 2, 3, 4]
+        .map(i => normalizeDuplicateText(a.q["choice" + i]))
+        .sort();
+
+      const choicesB = [1, 2, 3, 4]
+        .map(i => normalizeDuplicateText(b.q["choice" + i]))
+        .sort();
+
+      if (
+        JSON.stringify(choicesA) !==
+        JSON.stringify(choicesB)
+      ) continue;
 
       // 文字数の差が大きい問題は比較対象外
       const maxScore =
